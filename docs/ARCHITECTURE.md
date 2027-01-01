@@ -1,6 +1,6 @@
 # Architecture
 
-**Status:** Draft 0.2, design only. References: [Technical decisions](TECHNICAL_DECISIONS.md#references).
+**Status:** Draft 0.3, design only. References: [Technical decisions](TECHNICAL_DECISIONS.md#references).
 
 ## 1. Style
 Kotlin, Jetpack Compose, coroutines and `StateFlow`; unidirectional data flow; manual dependency injection.
@@ -8,13 +8,13 @@ Kotlin, Jetpack Compose, coroutines and `StateFlow`; unidirectional data flow; m
 ## 2. Modules
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `:app` | Onboarding, settings, diagnostics, manifest, wiring | all |
+| `:app` | Onboarding, settings, diagnostics, ringing Stop screen, manifest, wiring | all |
 | `:core:model` | Pure Kotlin types and interfaces (`Activity`, `Action`, `IslandState`, `ActionGateway`) | none |
 | `:core:engine` | Arbitration, rules, redaction | model |
-| `:core:storage` | Settings and timer state (DataStore) | model |
+| `:core:storage` | Settings, timer and stopwatch state (DataStore) | model |
 | `:sources` | Notifications, media, calls, ringer, battery, foreground app | model |
 | `:actions` | Executes user intents through `ActionGateway` | model |
-| `:timer` | Timer state machine, scheduling, receivers, alarm service | model, storage |
+| `:timer` | Timer and stopwatch state machines, scheduling, receivers, alarm service | model, storage |
 | `:ui` | Compose island, theme, animations | model |
 | `:overlay` | Accessibility service, window, geometry, hosts the island | model, engine, ui |
 | `:advanced` (later) | Optional Shizuku adapter | model |
@@ -39,10 +39,10 @@ flowchart LR
 - **IslandNotificationListener:** notifications; component for media sessions [R20, R33].
 - **Runtime receivers:** ringer, battery, screen, user unlock.
 - **TimerAlarmReceiver** and **TimerRestoreReceiver** (direct-boot aware) [R16, R17].
-- **TimerRingingService:** `systemExempted` foreground service, only while ringing [R15].
-- **MainActivity:** settings.
+- **TimerRingingService:** `systemExempted` foreground service, only while ringing; enforces the automatic stop [R15].
+- **MainActivity:** settings; shows a Stop button while ringing.
 
-No other foreground service. Island features use no audio API that changes state [R12].
+No other foreground service is planned. Volume control depends on the pending decision (Specification §7.2).
 
 ## 5. Source contract
 Each source exposes `Flow<SourceEvent>` and health: `Available`, `PermissionMissing`, `Disconnected`, `Unsupported`. A failure degrades that source only.
@@ -53,7 +53,7 @@ Each source exposes `Flow<SourceEvent>` and health: `Available`, `PermissionMiss
 3. Ongoing call
 4. Short transient (ringer, volume, charging, new notification; 2–4 s)
 5. Playing media
-6. Running timer or progress
+6. Running timer, stopwatch or progress
 7. Paused media
 
 Transients interrupt then restore; same types coalesce; second persistent activity becomes the split bubble; lower priority never replaces a user expansion; removal at source removes it.
@@ -64,11 +64,12 @@ Transients interrupt then restore; same types coalesce; second persistent activi
 - Service supplies the lifecycle and saved-state owners required by Compose.
 - Geometry is a pure function of rotation, cutout, density, offsets.
 - `FLAG_SECURE` set while third-party content is shown [R19].
+- A build-level `captureProtectionVerified` value, false until D17 passes, makes the engine reduce third-party content to icon and app name.
 - Screen off: stop animation.
-- Tap-outside and full-screen detection are prototypes P-01 and P-02, not assumed.
+- Tap-outside and full-screen detection are prototypes P-01 and P-02.
 
-## 8. Timer
-States: `Running → Ringing → Finished`, `Running ↔ Paused`, `Running → Missed`. Each transition is written to device-protected storage before scheduling or cancelling the alarm [R16]. Restoration is idempotent: cancel, recompute, reschedule. Before first unlock only timer data is used.
+## 8. Timer and stopwatch
+Timer: `Running → Ringing → Finished`, `Running ↔ Paused`, `Running → Missed`. Stopwatch: `Reset → Running ↔ Paused → Reset`. Each transition is written to device-protected storage before alarms are scheduled or cancelled [R16]. Restoration is idempotent: cancel, recompute, reschedule. Before first unlock only this data is used.
 
 ## 9. Lock state
 One `isLocked` input drives redaction in the engine.
@@ -77,6 +78,7 @@ One `isLocked` input drives redaction in the engine.
 - Service or listener disconnected: Diagnostics shows it with a settings shortcut.
 - Reboot: whether enabled services rebind is to be verified (D15). Before first unlock, show no third-party content.
 - Exact alarm unavailable: inexact fallback with a visible warning [R14].
+- Neither exact alarm nor notifications: the timer does not start.
 
 ## 11. Logging
 Debug logs event types only. Release logs no notification data.
